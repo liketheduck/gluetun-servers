@@ -20,9 +20,12 @@ jobs:
       - name: Generate PIA server data with the Gluetun updater
         shell: bash
         run: |
-          docker run --rm -v "$PWD/pkg/servers:/gluetun/servers" ghcr.io/qdm12/gluetun:latest \
+          staging="$RUNNER_TEMP/pia-catalog"
+          cp -a pkg/servers "$staging"
+          docker run --rm -v "$staging:/gluetun/servers" \
+            ghcr.io/qdm12/gluetun@sha256:6d21823e204e99adbb0aa811105504514d16150cc5299f443f191c28792fcf4b \
             update -providers 'private internet access' -minratio 0.5
-          sudo chown "$(id -u):$(id -g)" 'pkg/servers/private internet access.json'
+          cp "$staging/private internet access.json" 'pkg/servers/private internet access.json'
           python3 - <<'PY'
           import ipaddress
           import json
