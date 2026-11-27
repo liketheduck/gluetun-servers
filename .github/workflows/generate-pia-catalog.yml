@@ -1,0 +1,58 @@
+name: Generate updated PIA server catalog
+on:
+  push:
+    branches:
+      - pia-catalog-generation-2026-11-27
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    if: github.repository == 'liketheduck/gluetun-servers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 8c40f0290ffc13b2fb211b20c515acae05abb2a6
+
+      - name: Generate PIA server data with the Gluetun updater
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD/pkg/servers:/gluetun/servers" ghcr.io/qdm12/gluetun:latest \
+            update -providers 'private internet access' -minratio 0.5
+          sudo chown "$(id -u):$(id -g)" 'pkg/servers/private internet access.json'
+          python3 - <<'PY'
+          import ipaddress
+          import json
+          import pathlib
+          import subprocess
+
+          path = pathlib.Path('pkg/servers/private internet access.json')
+          old = json.loads(subprocess.check_output(['git', 'show', f'HEAD:{path}']))
+          new = json.loads(path.read_bytes())
+          assert new['version'] == old['version']
+          assert new['timestamp'] > old['timestamp']
+          assert all(row['vpn'] == 'openvpn' for row in new['servers'])
+          assert all(ipaddress.ip_address(address).is_global for row in new['servers'] for address in row['ips'])
+          old_east = {ip for row in old['servers'] if row['region'] == 'US East' and row.get('udp') for ip in row['ips']}
+          new_east = {ip for row in new['servers'] if row['region'] == 'US East' and row.get('udp') for ip in row['ips']}
+          assert len(new_east) >= 3
+          assert new_east - old_east
+          changed = subprocess.check_output(['git', 'diff', '--name-only'], text=True).splitlines()
+          assert changed == [str(path)], changed
+          print(f"PIA records: {len(old['servers'])} -> {len(new['servers'])}")
+          print(f"US East UDP IPv4 addresses: {len(old_east)} -> {len(new_east)}")
+          print(f"New US East addresses: {len(new_east - old_east)}")
+          PY
+
+      - name: Publish data branch
+        shell: bash
+        run: |
+          git switch -c pia-server-catalog-2026-11-27
+          git add -- 'pkg/servers/private internet access.json'
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'feat(pia): refresh OpenVPN servers data'
+          git push origin HEAD
